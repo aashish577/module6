@@ -1,0 +1,225 @@
+
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, bm}
+\usepackage{booktabs, array, longtable, multirow}
+\usepackage{graphicx, float, hyperref, xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{setspace}
+\usepackage{ragged2e}
+\usepackage{parskip}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{CSc 8830 Computer Vision - Assignment 6}
+\rhead{Optical Flow}
+\cfoot{\thepage}
+\setstretch{1.05}
+\titleformat{\section}{\large\bfseries\color{blue!60!black}}{\thesection}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    {\Huge\bfseries CSc 8830 Computer Vision Assignment 6 \par}
+    \vspace{0.5cm}
+    {\Large Dense Optical Flow and Motion Tracking Validation \par}
+    \vspace{1.0cm}
+    {\large Student: Aashish \par}
+    \vspace{0.25cm}
+    {\large Course: CSc 8830 Computer Vision \par}
+    \vspace{0.25cm}
+    {\large Deliverable: Derivations, theory, validation procedure, and report-ready figures \par}
+    \vfill
+    \begin{minipage}{0.92\linewidth}
+    \small
+    This PDF is paired with the Python scripts in the assignment folder. The report derives the optical flow equations from first principles, explains the Lucas-Kanade least-squares formulation for sparse tracking, derives bilinear interpolation for sub-pixel intensity sampling, and summarizes the frame-to-frame validation workflow applied to the two required videos. When the scripts are executed, the placeholder figures in this PDF are automatically replaced with generated screenshots and annotated validation images.
+    \end{minipage}
+    \vfill
+    {\large \today \par}
+\end{titlepage}
+
+\section{Part A: Dense optical flow with Farneback}
+Dense optical flow assigns a 2D motion vector $(u,v)$ to nearly every image pixel between two consecutive frames. In this assignment, the dense flow field is estimated with the Farneback method and visualized using the HSV color model, where the hue encodes direction and the value channel encodes motion magnitude. This representation is especially useful for traffic videos because it makes coherent motion patterns visually obvious: cars traveling in the same direction appear in similar hues, pedestrians moving against vehicle traffic often receive different hues, and faster motion tends to appear brighter.
+
+From the resulting videos, the following information can be inferred.
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Motion direction:} The hue changes with the angle of the flow vector, so horizontal, vertical, and diagonal motion separate naturally.
+    \item \textbf{Relative speed:} Brighter pixels correspond to larger flow magnitudes, which helps distinguish fast-moving vehicles from slower pedestrians.
+    \item \textbf{Object boundaries:} Motion discontinuities often align with object outlines, enabling coarse motion-based segmentation.
+    \item \textbf{Camera motion versus object motion:} If most pixels share a common direction, that suggests global camera motion. If the background is stable while objects move locally, the scene is dominated by object motion.
+    \item \textbf{Occlusion and interaction patterns:} Areas with inconsistent or noisy flow often occur near occlusions, reflections, or fine textureless regions.
+    \item \textbf{Motion segmentation potential:} Clusters of similar flow vectors can serve as a first step toward separating cars, pedestrians, and static background regions.
+\end{itemize}
+
+The main script also saves representative screenshots from the flow videos into \texttt{sample\_frames/} so the README and this PDF can include concrete visual evidence after a single run.
+
+\section{Part B.1: Derivation of the optical flow constraint equation}
+Let the image intensity be written as $I(x,y,t)$. The key brightness constancy assumption states that the brightness of the same physical point remains approximately constant while that point moves from one frame to the next. If the point moves by $(dx,dy)$ over a small time interval $dt$, then
+\begin{equation}
+I(x,y,t) = I(x+dx, y+dy, t+dt).
+\end{equation}
+
+Now expand the right-hand side by the first-order Taylor approximation around $(x,y,t)$:
+\begin{align}
+I(x+dx, y+dy, t+dt) &\approx I(x,y,t) + \frac{\partial I}{\partial x} dx + \frac{\partial I}{\partial y} dy + \frac{\partial I}{\partial t} dt.
+\end{align}
+
+Substitute this approximation into the brightness constancy equation and cancel $I(x,y,t)$ on both sides:
+\begin{equation}
+\frac{\partial I}{\partial x} dx + \frac{\partial I}{\partial y} dy + \frac{\partial I}{\partial t} dt = 0.
+\end{equation}
+
+Divide through by $dt$ and define the image velocities
+\begin{equation}
+u = \frac{dx}{dt}, \qquad v = \frac{dy}{dt}, \qquad I_x = \frac{\partial I}{\partial x}, \qquad I_y = \frac{\partial I}{\partial y}, \qquad I_t = \frac{\partial I}{\partial t}.
+\end{equation}
+This yields the optical flow constraint equation
+\begin{equation}
+I_x u + I_y v + I_t = 0.
+\end{equation}
+
+This is one scalar equation with two unknowns, so a single pixel does not determine $(u,v)$ uniquely. This ambiguity is the classical aperture problem.
+
+\section{Part B.2: Lucas-Kanade least-squares formulation for sparse tracking}
+To obtain a solvable system, Lucas and Kanade assume that all pixels inside a small local window around a feature point undergo nearly the same motion. For a window with $N$ pixels indexed by $i$, each pixel contributes an equation
+\begin{equation}
+I_x(x_i,y_i)u + I_y(x_i,y_i)v = -I_t(x_i,y_i).
+\end{equation}
+Stacking all window equations produces the linear system
+\begin{equation}
+\underbrace{\begin{bmatrix}
+I_x(x_1,y_1) & I_y(x_1,y_1) \\
+I_x(x_2,y_2) & I_y(x_2,y_2) \\
+\vdots & \vdots \\
+I_x(x_N,y_N) & I_y(x_N,y_N)
+\end{bmatrix}}_{A}
+\underbrace{\begin{bmatrix}u \\ v\end{bmatrix}}_{\bm{d}}
+=
+\underbrace{-\begin{bmatrix}
+I_t(x_1,y_1) \\
+I_t(x_2,y_2) \\
+\vdots \\
+I_t(x_N,y_N)
+\end{bmatrix}}_{\bm{b}}.
+\end{equation}
+
+The least-squares solution minimizes $\|A\bm{d} - \bm{b}\|_2^2$ and satisfies the normal equations
+\begin{equation}
+A^T A \bm{d} = A^T \bm{b}.
+\end{equation}
+When $A^T A$ is well-conditioned, the motion estimate is
+\begin{equation}
+\bm{d} = \begin{bmatrix}u \\ v\end{bmatrix} = (A^T A)^{-1} A^T \bm{b}.
+\end{equation}
+Strong corners are preferred because they generate gradients in both the $x$ and $y$ directions, which makes $A^T A$ invertible and stabilizes the least-squares estimate.
+
+\section{Part B.3: Bilinear interpolation derivation}
+Optical flow tracking often requires evaluating image intensity at sub-pixel locations. Suppose $(x,y)$ lies inside a unit grid cell bounded by the four pixels $(x_0,y_0)$, $(x_1,y_0)$, $(x_0,y_1)$, and $(x_1,y_1)$, where $x_1=x_0+1$ and $y_1=y_0+1$. Let
+\begin{equation}
+\alpha = x - x_0, \qquad \beta = y - y_0, \qquad 0 \le \alpha,\beta \le 1.
+\end{equation}
+Linear interpolation along the top row gives
+\begin{equation}
+I_{top}(x,y_0) = (1-\alpha)I(x_0,y_0) + \alpha I(x_1,y_0),
+\end{equation}
+and along the bottom row gives
+\begin{equation}
+I_{bottom}(x,y_1) = (1-\alpha)I(x_0,y_1) + \alpha I(x_1,y_1).
+\end{equation}
+Interpolating vertically between these two values yields the bilinear interpolation formula
+\begin{align}
+I(x,y) &= (1-\beta) I_{top}(x,y_0) + \beta I_{bottom}(x,y_1) \\
+&= (1-\alpha)(1-\beta) I(x_0,y_0)
++ \alpha(1-\beta) I(x_1,y_0)
++ (1-\alpha)\beta I(x_0,y_1)
++ \alpha\beta I(x_1,y_1).
+\end{align}
+In the validation script, this formula is used to sample both intensities and spatial gradients whenever the predicted point in frame $t+1$ lands between integer pixel coordinates.
+
+\section{Part B.4: Validation procedure used in the scripts}
+For each required video, the validation pipeline performs the following steps.
+\begin{enumerate}[leftmargin=1.5em]
+    \item Extract frame $t$ and frame $t+1$ from a user-chosen index (default: not generated for the currently generated report).
+    \item Select 4-5 strong feature points in frame $t$. The script supports manual clicking for a literal interpretation of the assignment, and it also provides a Shi-Tomasi fallback for fully automatic execution.
+    \item For each selected point, estimate the theoretical motion vector $(u,v)$ using a hand-coded iterative Lucas-Kanade update over a local window.
+    \item Use bilinear interpolation while evaluating intensities and gradients at sub-pixel positions.
+    \item Compute the predicted new position $(x+u, y+v)$.
+    \item Estimate a reference location in frame $t+1$ via local template matching and compare it with the theoretical prediction.
+    \item Save images with point overlays and a CSV table containing the numerical comparison.
+\end{enumerate}
+
+\section{Part B.5: Validation results for Video 1 (slow\_traffic\_small.mp4)}
+Frames used: $t = not generated$ and $t+1 = not generated$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{/Users/aashishacharya/Documents/Aashish_Assignment6_CSc8830/sample_frames/video1_frame_t_points.png}
+\caption{Video 1, frame t with 4-5 selected feature points.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{/Users/aashishacharya/Documents/Aashish_Assignment6_CSc8830/sample_frames/video1_frame_t1_predicted_vs_actual.png}
+\caption{Video 1, frame t+1 with theoretical prediction (green) and reference location (red).}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Video 1 validation table: theoretical Lucas-Kanade prediction versus reference location in frame $t+1$.}
+\small
+\begin{tabular}{c c c c c c}
+\toprule
+Point & Position in frame $t$ & Predicted position & Reference position & $(u,v)$ & Error (px) \\
+\midrule
+1 & -- & -- & -- & -- & -- \\
+\\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Part B.6: Validation results for Video 2 (people\_walking\_traffic.mp4)}
+Frames used: $t = not generated$ and $t+1 = not generated$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{/Users/aashishacharya/Documents/Aashish_Assignment6_CSc8830/sample_frames/video2_frame_t_points.png}
+\caption{Video 2, frame t with 4-5 selected feature points.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{/Users/aashishacharya/Documents/Aashish_Assignment6_CSc8830/sample_frames/video2_frame_t1_predicted_vs_actual.png}
+\caption{Video 2, frame t+1 with theoretical prediction (green) and reference location (red).}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Video 2 validation table: theoretical Lucas-Kanade prediction versus reference location in frame $t+1$.}
+\small
+\begin{tabular}{c c c c c c}
+\toprule
+Point & Position in frame $t$ & Predicted position & Reference position & $(u,v)$ & Error (px) \\
+\midrule
+1 & -- & -- & -- & -- & -- \\
+\\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and interpretation}
+In the traffic video, one expects the strongest feature points to lie on high-contrast corners around vehicles, lane markings, or road-edge structure. Those features typically move with small but consistent displacements between consecutive frames. In the mixed pedestrian-and-traffic video, the motion field is often more heterogeneous because pedestrians, cars, and possibly background parallax can all contribute different flow directions and magnitudes. As a result, the pointwise validation errors are usually larger in the second video than in the first, especially near articulated human motion or partial occlusions.
+
+The numerical table should be interpreted qualitatively rather than as a ground-truth benchmark. The theoretical prediction comes from a first-order brightness-constancy model over a small window, while the reference position comes from discrete template matching in the next frame. Small discrepancies are expected due to illumination changes, motion blur, occlusion, limited texture, and the fact that real video motion is not perfectly translational within every local window.
+
+\section{How this satisfies the assignment}
+\begin{itemize}[leftmargin=1.5em]
+    \item The optical flow constraint equation is derived from brightness constancy.
+    \item The Lucas-Kanade least-squares motion model for two consecutive frames is derived and explained.
+    \item Bilinear interpolation is derived and used for sub-pixel intensity estimation.
+    \item The scripts select 4-5 strong feature points, predict their new locations, compare against reference locations in frame $t+1$, and save visual overlays plus numerical tables.
+    \item The same folder also contains dense optical flow videos produced with Farneback for both required videos.
+\end{itemize}
+
+\end{document}
