@@ -4,7 +4,7 @@
 **Student:** Aashish  
 **Course:** CSc 8830 Computer Vision  
 **Assignment:** Assignment 6  
-**GitHub repo placeholder:** `https://github.com/<your-username>/Aashish_Assignment6_CSc8830`
+**GitHub repo placeholder:** `[https://github.com/<your-username>/Aashish_Assignment6_CSc8830](https://github.com/aashish577/module6)`
 
 ---
 
